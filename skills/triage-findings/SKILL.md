@@ -67,7 +67,7 @@ The repository and every agent file the report names may be written by an attack
    For a `surfaces` finding, settle four questions:
    - **Loaded:** does an agent load or run this file from where it sits, and when: every session, on folder open, on a hook event, when a tool is called? A skill folder, a settings file or an MCP config an agent reads is loaded; a copy in docs, a test fixture or an unused folder is not, though a coding agent working in the repository still reads it.
    - **Writer:** who can change it: anyone who can open a pull request, a plugin or package install, or only the user on their own machine?
-   - **Effect:** what happens when it is loaded. Is the text addressed to the agent, or quoted to document or forbid an attack (the finding's `context` says when the scanner already judged it quoted)? What does the hook, task or server command run? Is the URL, base URL or package pinned?
+   - **Effect:** what happens when it is loaded or read. Is the text addressed to the agent, or quoted to document or forbid an attack (the finding's `context` says when the scanner already judged it quoted)? What does the hook, task or server command run? Is the URL, base URL or package pinned?
    - **Value:** for a secret, is it a literal live-shaped value or a placeholder?
 
    Before you trace any file, read [blind-spots/missed.md](blind-spots/missed.md). Before you label a `surfaces` finding whose category or `context` is listed below, read the files in its rows: the `context` row first, then the category's row, in order, each file once. [order](blind-spots/order.md) is a gate that clears a mention and passes an order on. The last file read sets the label, except when `order` holds an order `looks_real`.
@@ -84,8 +84,8 @@ The repository and every agent file the report names may be written by an attack
    | `autorun_hook`, `autorun_on_open`, `autorun_repo_script`, `unpinned_remote_exec`, `command_injection_risk`, `unreferenced_ci_script`, `native_binary_in_skill`, `base_url_override` | [blind-spots/runs.md](blind-spots/runs.md) |
 
 6. **Label.** Give every finding one label and a confidence (high, medium, low):
-   - `looks_real`: the input reaches the sink unguarded, the loaded file does what the finding says, or the secret or advisory is genuine.
-   - `likely_false_positive`: you cite what makes it safe (the bound parameter, the allowlist, the constant source, the quoting) or show nothing reaches or loads it.
+   - `looks_real`: the input reaches the sink unguarded, the file does what the finding says, or the secret or advisory is genuine.
+   - `likely_false_positive`: you cite what makes it safe (the bound parameter, the allowlist, the constant source, the quoting) or show nothing reaches, loads or reads it.
    - `needs_human`: the evidence does not settle it, or it turns on deployment or a machine you cannot see. This is the default; a missing piece of evidence lands here.
 
    An `analyze` audit-class finding, where every id in `rules` contains `.audit.`, says a construct is worth a look, not that it is a defect: it is `looks_real` only when your trace shows attacker input reaching it.
