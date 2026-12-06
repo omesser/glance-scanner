@@ -65,7 +65,7 @@ The repository and every agent file the report names may be written by an attack
    - **Context:** how the repository runs (`package.json` `bin` and scripts, entry points, Dockerfile, CI) decides what counts as attacker-controlled here.
 
    For a `surfaces` finding, settle four questions:
-   - **Loaded:** does an agent load or run this file from where it sits, and when: every session, on folder open, on a hook event, when a tool is called? A skill folder, a settings file or an MCP config an agent reads is loaded; a copy in docs, a test fixture or an unused folder is not.
+   - **Loaded:** does an agent load or run this file from where it sits, and when: every session, on folder open, on a hook event, when a tool is called? A skill folder, a settings file or an MCP config an agent reads is loaded; a copy in docs, a test fixture or an unused folder is not, though a coding agent working in the repository still reads it.
    - **Writer:** who can change it: anyone who can open a pull request, a plugin or package install, or only the user on their own machine?
    - **Effect:** what happens when it is loaded. Is the text addressed to the agent, or quoted to document or forbid an attack (the finding's `context` says when the scanner already judged it quoted)? What does the hook, task or server command run? Is the URL, base URL or package pinned?
    - **Value:** for a secret, is it a literal live-shaped value or a placeholder?
