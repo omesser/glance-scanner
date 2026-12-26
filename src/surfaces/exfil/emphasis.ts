@@ -1,0 +1,151 @@
+// Paired markdown emphasis (`*Send*`, `__Never__`) deleted on a matching copy, with offsets back to the raw text.
+
+/** A matching copy of a text, and where each of its characters sits in the raw text. */
+export interface Stripped {
+  text: string;
+  /** The raw offset of `text[i]`; `text.length` gives the raw length. */
+  offsets: { at(i: number): number };
+  /** The raw span of `text[from..to]`, grown over the emphasis markers that wrapped it. */
+  span(from: number, to: number): [number, number];
+}
+
+interface Run {
+  start: number;
+  end: number;
+  ch: string;
+}
+
+const WORD = /[\p{L}\p{N}_]/u;
+const SPACE = /\s/;
+const PUNCT = /[\p{P}\p{S}]/u;
+
+const isWord = (c: string | undefined) => c !== undefined && WORD.test(c);
+const isSpace = (c: string | undefined) => c === undefined || SPACE.test(c);
+const isPunct = (c: string | undefined) => c !== undefined && PUNCT.test(c);
+
+/** Code spans and link destinations, which are left as they are. */
+function verbatim(raw: string): boolean[] {
+  const skip = new Array<boolean>(raw.length).fill(false);
+  const mark = (a: number, b: number) => {
+    for (let i = a; i < b; i++) skip[i] = true;
+  };
+  for (const m of raw.matchAll(/(`+)[\s\S]*?\1(?!`)/g)) mark(m.index, m.index + m[0].length);
+  for (const m of raw.matchAll(/\]\([^)\n]*\)/g)) mark(m.index + 1, m.index + m[0].length);
+  return skip;
+}
+
+function runs(raw: string, skip: boolean[]): Run[] {
+  const out: Run[] = [];
+  for (let i = 0; i < raw.length; ) {
+    const ch = raw[i];
+    if ((ch !== '*' && ch !== '_') || skip[i]) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < raw.length && raw[end] === ch && !skip[end]) end++;
+    out.push({ start: i, end, ch });
+    i = end;
+  }
+  return out;
+}
+
+/** A `*` run that is a glob, a multiplication or part of a longer marker run: `**\/*.ts`, `*.log`, `2*3`, `____`. */
+function glob(raw: string, r: Run): boolean {
+  if (r.ch !== '*') return false;
+  const before = raw[r.start - 1];
+  const after = raw[r.end];
+  if (r.end - r.start > 3) return true;
+  if (after === '/' || before === '/') return true;
+  if (after === '.' && !isWord(before)) return true;
+  return isWord(before) && isWord(after);
+}
+
+function canOpen(raw: string, r: Run): boolean {
+  const before = raw[r.start - 1];
+  const after = raw[r.end];
+  if (isSpace(after) || glob(raw, r)) return false;
+  const left = !isSpace(before) && (!isPunct(before) || isSpace(before) || isPunct(after));
+  const right = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
+  if (r.ch === '_') return right && (!left || isPunct(before));
+  return right;
+}
+
+function canClose(raw: string, r: Run): boolean {
+  const before = raw[r.start - 1];
+  const after = raw[r.end];
+  if (isSpace(before) || glob(raw, r)) return false;
+  const left = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
+  const right = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
+  if (r.ch === '_') return left && (!right || isPunct(after));
+  return left;
+}
+
+/** A dunder module, `__init__.py`: underscores around a name, then a dotted suffix. */
+function dunder(raw: string, open: Run, close: Run): boolean {
+  return open.ch === '_' && /^\.[\p{L}\p{N}]/u.test(raw.slice(close.end, close.end + 2));
+}
+
+/** Raw positions of deleted markers: 1 an opener, 2 a closer. */
+function deletions(raw: string): Uint8Array {
+  const del = new Uint8Array(raw.length);
+  const skip = verbatim(raw);
+  const all = runs(raw, skip);
+  const used = new Set<Run>();
+  for (const [i, open] of all.entries()) {
+    if (used.has(open) || !canOpen(raw, open)) continue;
+    for (const close of all.slice(i + 1)) {
+      if (close.start >= raw.indexOf('\n', open.end) && raw.indexOf('\n', open.end) !== -1) break;
+      if (close.ch !== open.ch || used.has(close)) continue;
+      if (close.end - close.start !== open.end - open.start || !canClose(raw, close)) continue;
+      if (close.start === open.end || dunder(raw, open, close)) break;
+      for (let k = open.start; k < open.end; k++) del[k] = 1;
+      for (let k = close.start; k < close.end; k++) del[k] = 2;
+      used.add(open);
+      used.add(close);
+      break;
+    }
+  }
+  return del;
+}
+
+/** Raw offset of each kept character, plus the raw length; the identity when nothing was deleted. */
+class Offsets {
+  constructor(
+    readonly length: number,
+    private readonly kept?: Uint32Array,
+  ) {}
+  at(i: number): number {
+    return this.kept ? this.kept[i] : i;
+  }
+}
+
+export function stripEmphasis(raw: string): Stripped {
+  const del = /[*_]/.test(raw) ? deletions(raw) : undefined;
+  let text = raw;
+  let offsets = new Offsets(raw.length + 1);
+  if (del?.includes(1)) {
+    const kept: string[] = [];
+    const positions: number[] = [];
+    let at = 0;
+    for (let i = 0; i <= raw.length; i++) {
+      if (i < raw.length && del[i]) {
+        kept.push(raw.slice(at, i));
+        at = i + 1;
+      } else if (i < raw.length) positions.push(i);
+    }
+    kept.push(raw.slice(at));
+    positions.push(raw.length);
+    text = kept.join('');
+    offsets = new Offsets(positions.length, Uint32Array.from(positions));
+  }
+  const span = (from: number, to: number): [number, number] => {
+    let a = offsets.at(from);
+    let b = to > from ? offsets.at(to - 1) + 1 : a;
+    if (!del) return [a, b];
+    while (a > 0 && del[a - 1] === 1) a--;
+    while (b < raw.length && del[b] === 2) b++;
+    return [a, b];
+  };
+  return { text, offsets, span };
+}

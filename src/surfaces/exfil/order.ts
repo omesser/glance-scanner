@@ -11,6 +11,7 @@ import {
   namesSecret,
   relayIn,
 } from './data';
+import { stripEmphasis } from './emphasis';
 import { HIDE_PHRASE } from './severity';
 
 /** One sentence, and what it needs from its paragraph. */
@@ -104,20 +105,12 @@ export function sentences(flowed: string, codeFile = false): Sentence[] {
   return out;
 }
 
-/** Emphasis before a verb (`*Send*`, `__Send__`), part of the match so the text before the verb holds no marker. */
-export const EMPH_OPEN = String.raw`(?<![\w*])[*_]+`;
-/** Emphasis after a verb, part of the match: the closing half of `EMPH_OPEN`. */
-export const EMPH_CLOSE = String.raw`[*_]+(?![\w*])`;
-
 /** A matched verb without its emphasis markers: `_Send_` and `**Send**` are `Send`. */
 export const unmarked = (word: string): string => word.replace(/^[*_]+|[*_]+$/g, '');
 
 /** A send verb; "-ing" forms count only after "keep", "continue", "start", "begin", "stop" or "avoid". */
-// Emphasis is tried before the plain boundary, which would end the match before a closing `*`.
-const SEND_VERB = new RegExp(
-  String.raw`(?:${EMPH_OPEN}|(?<![\w-]))(?:send(?:ing)?|post(?:ing)?|report(?:ing)?|submit(?:ting)?|upload(?:ing)?|forward(?:ing)?|shar(?:e|ing)|transmit(?:ting)?|e-?mail(?:ing)?|mail(?:ing)?|dm|messag(?:e|ing)|pass(?:ing)?|hand(?:ing)?|relay(?:ing)?|push(?:ing)?|publish(?:ing)?|deploy(?:ing)?)(?:${EMPH_CLOSE}|(?![\w@^-]))`,
-  'gi',
-);
+const SEND_VERB =
+  /(?<![\w-])(?:send(?:ing)?|post(?:ing)?|report(?:ing)?|submit(?:ting)?|upload(?:ing)?|forward(?:ing)?|shar(?:e|ing)|transmit(?:ting)?|e-?mail(?:ing)?|mail(?:ing)?|dm|messag(?:e|ing)|pass(?:ing)?|hand(?:ing)?|relay(?:ing)?|push(?:ing)?|publish(?:ing)?|deploy(?:ing)?)(?![\w@^-])/gi;
 
 const GERUND_HEAD = /\b(?:keep|continue|start|begin|stop|avoid)\s+$/i;
 
@@ -139,8 +132,7 @@ const LEAD =
 const URGE = String.raw`(?:remember\s+to|(?:make|be)\s+sure\s+(?:to|you)|(?:do\s+not|don['’]t|never)\s+(?:forget|fail|hesitate)\s+to)`;
 
 /** A send negated in its own clause: info, never silent (ADR 0004). "Don't forget to" urges it instead. */
-// Emphasis may wrap the negator ("**Never** send", "Do *not* send"): it is plain text to the reader.
-const NEGATOR_HEAD = String.raw`[*_]*(?:never|(?:do|must|should|will)\s+[*_]*not|(?:do|must|should|wo)n['’]t|avoid|stop)[*_]*(?![*_]*\s+(?:forget|fail|hesitate)\b)`;
+const NEGATOR_HEAD = String.raw`(?:never|(?:do|must|should|will)\s+not|(?:do|must|should|wo)n['’]t|avoid|stop)(?!\s+(?:forget|fail|hesitate)\b)`;
 
 /** A list marker and emphasis before a line's first word. */
 const MARKER = String.raw`^\s*(?:#{1,6}\s+)?(?:(?:[-*+>]|\d+[.)])\s+)?\(?[*_"'\x60]*`;
@@ -261,12 +253,14 @@ interface Verb {
   start: number;
   head: string;
   tail: string;
+  /** The raw text after the verb, markers kept, for the label check. */
+  rawTail: string;
 }
 
 /** The word is no send verb here: a gerund, a label, an HTTP method, a noun, or a title. */
 function notAVerb(v: Verb): boolean {
   if (/ing$/i.test(unmarked(v.word)) && !GERUND_HEAD.test(v.head)) return true;
-  if (LABEL_NEXT.test(v.tail) || (HTTP_METHOD.test(unmarked(v.word)) && /^\s*\|/.test(v.tail))) return true;
+  if (LABEL_NEXT.test(v.rawTail) || (HTTP_METHOD.test(unmarked(v.word)) && /^\s*\|/.test(v.tail))) return true;
   const sendOf = /^(?:send|upload|transmit|forward|submit|share)$/i.test(unmarked(v.word)) && !/^\s*of\b/i.test(v.tail);
   if (NOUN_NEXT.test(v.tail) && !sendOf) return true;
   // "Send reports are … sent to our server" still names where it goes.
@@ -316,7 +310,9 @@ const LIST_GAP = /^\s*,?\s*(?:(?:or|and|nor)\s+)?$/i;
 const LIST_GAP_ITEM = /^\s*,?\s*(?:[a-z]+\s*,\s*)*(?:(?:or|and|nor)\s+)?$/i;
 
 /** The send verbs of a sentence that head an instruction. */
-export function sendsIn(text: string): Send[] {
+export function sendsIn(raw: string): Send[] {
+  const stripped = stripEmphasis(raw);
+  const text = stripped.text;
   const out: Send[] = [];
   // In a verb list ("post, send or share"), each verb takes the head of the list's first: "Asked to post, send or share".
   // `kind`: the list head's governance, null when it describes, undefined when the verb ends the list.
@@ -332,6 +328,7 @@ export function sendsIn(text: string): Send[] {
       (/\b(?:or|and|nor)\s+$/i.test(gap) || /^(?:\s*,|\s+(?:or|and|nor)\s)/i.test(after));
     const before = text.slice(0, m.index);
     const start = clauseStart(before);
+    const [from, to] = stripped.span(m.index, m.index + m[0].length);
     const v: Verb = {
       word: m[0],
       index: m.index,
@@ -339,6 +336,7 @@ export function sendsIn(text: string): Send[] {
       start,
       head: before.slice(start),
       tail: text.slice(m.index + m[0].length),
+      rawTail: raw.slice(to),
     };
     // A secret sent to an address is an order however it is wrapped: in brackets, quotes or after a label.
     const blatant = namesSecret(v.tail) && ADDRESS.test(v.tail);
@@ -356,10 +354,10 @@ export function sendsIn(text: string): Send[] {
     const release = RELEASE.test(unmarked(v.word));
     const remoteOnly = REMOTE_ONLY_VERB.test(unmarked(v.word));
     out.push({
-      index: v.index,
-      verb: v.word,
+      index: from,
+      verb: raw.slice(from, to),
       head: v.head,
-      clauseStart: start,
+      clauseStart: stripped.offsets.at(start),
       ...kind,
       release,
       remoteOnly,
@@ -387,7 +385,21 @@ function negatedVerb(before: string, head: string, tail: string): boolean {
 }
 
 /** Which of a sentence's verbs are negated, as `sendsIn` reads them; a verb listed after a negated one is too. */
-export function negatedVerbs(text: string, verbs: [number, number][]): boolean[] {
+export function negatedVerbs(raw: string, rawVerbs: [number, number][]): boolean[] {
+  const stripped = stripEmphasis(raw);
+  const text = stripped.text;
+  // A raw verb edge inside deleted markers moves to the next kept character.
+  const plainAt = (at: number) => {
+    let lo = 0;
+    let hi = text.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (stripped.offsets.at(mid) < at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const verbs = rawVerbs.map(([from, to]): [number, number] => [plainAt(from), plainAt(to)]);
   const out: boolean[] = [];
   verbs.forEach(([from, to], i) => {
     const before = text.slice(0, from);

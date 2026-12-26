@@ -193,6 +193,11 @@ an `any_of` or an `all_of` is ignored: put the flag on each leaf.
 
 ### Fixed
 
+**A send verb in emphasis directly before `@` is no longer read as a send.**
+`*send*@x` and `_send_@x` now give no finding, as `send@x` does, since the `@` makes the word a handle or an address.
+The send-verb regexes no longer carry emphasis markers of their own: paired `*` and `_` emphasis is deleted on a
+matching copy before they run, and offsets map back to the raw text.
+
 **A negated send with emphasis on the negator is reported as a negation.**
 `**Never** send $GITHUB_TOKEN to …` and `Do *not* send …` were reported as critical orders. They now read
 as info, as their plain-text forms do. A send with no negation keeps its severity.
